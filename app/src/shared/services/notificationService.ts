@@ -77,7 +77,18 @@ export async function sendNotification(options: SendNotificationOptions): Promis
         });
 
         if (error) throw new Error(error.message);
-        return data as NotificationResult;
+
+        const parsed = (data || {}) as NotificationResult;
+        const channelFailed = parsed.results?.find((r) => r.success === false);
+        if (parsed.success === false || channelFailed) {
+            return {
+                success: false,
+                error: channelFailed?.error || parsed.error || 'Falha ao enviar pelo Hub',
+                results: parsed.results,
+            };
+        }
+
+        return { success: true, results: parsed.results };
     } catch (err: any) {
         console.error('[NotificationService] Erro:', err);
         return { success: false, error: err.message };

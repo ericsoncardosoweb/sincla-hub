@@ -215,7 +215,13 @@ async function sendEmail(to: string, subject: string, message: string, actionUrl
             data: { action_url: actionUrl, action_label: actionLabel },
         }),
     });
-    if (!res.ok) throw new Error(`Falha ao enviar e-mail (${res.status})`);
+    const raw = await res.text();
+    let parsed: { success?: boolean; error?: string; results?: Array<{ success?: boolean; error?: string }> } = {};
+    try { parsed = JSON.parse(raw); } catch { /* corpo não-JSON */ }
+    const channelFailed = parsed.results?.find((r) => r.success === false);
+    if (!res.ok || parsed.success === false || channelFailed) {
+        throw new Error(channelFailed?.error || parsed.error || `Falha ao enviar e-mail (${res.status})`);
+    }
 }
 
 function itemsTableHtml(items: InviteItem[], cycle: 'monthly' | 'yearly', total: number) {

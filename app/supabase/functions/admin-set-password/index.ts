@@ -44,7 +44,7 @@ async function sendResetEmail(email: string, link: string, companyId?: string) {
         </div>
     `;
 
-    await fetch(`${SUPABASE_URL}/functions/v1/send-notification`, {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/send-notification`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -64,6 +64,13 @@ async function sendResetEmail(email: string, link: string, companyId?: string) {
             },
         }),
     });
+    const raw = await res.text();
+    let parsed: { success?: boolean; error?: string; results?: Array<{ success?: boolean; error?: string }> } = {};
+    try { parsed = JSON.parse(raw); } catch { /* corpo não-JSON */ }
+    const channelFailed = parsed.results?.find((r) => r.success === false);
+    if (!res.ok || parsed.success === false || channelFailed) {
+        throw new Error(channelFailed?.error || parsed.error || `Falha ao enviar e-mail (${res.status})`);
+    }
 }
 
 async function resolvePrimaryCompanyId(adminClient: ReturnType<typeof createClient>, userId: string): Promise<string | undefined> {

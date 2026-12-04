@@ -48,7 +48,7 @@ import {
 import { useAuth, useCompany } from '../../shared/contexts';
 import { supabase } from '../../shared/lib/supabase';
 import { PageHeader, EmptyState } from '../../components/shared';
-import { sendEmail } from '../../shared/services/notificationService';
+import { sendEmail, type NotificationResult } from '../../shared/services/notificationService';
 
 
 // =============================================
@@ -107,6 +107,26 @@ const roleDescriptions: Record<string, string> = {
     admin: 'Acesso total ao painel, inclusive às assinaturas e configurações da empresa',
     member: 'Acesso às ferramentas conforme as permissões definidas abaixo',
 };
+
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function toolNamesFrom(products: Product[], access: Record<string, boolean> | null | undefined): string[] {
+    if (!access) return [];
+    return products.filter((p) => access[p.id]).map((p) => p.name);
+}
+
+function toolsHtml(names: string[]): string {
+    if (names.length === 0) {
+        return '<p>Nenhuma ferramenta foi liberada neste convite. O administrador pode ajustar o acesso depois.</p>';
+    }
+    return `<p><strong>Ferramentas liberadas:</strong></p><ul>${names.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>`;
+}
 
 function generatePassword(length = 10): string {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#';
@@ -259,6 +279,24 @@ export function Team() {
     // Actions
     // =============================================
 
+    const deliverEmail = async (
+        to: string,
+        subject: string,
+        message: string,
+        actionUrl: string,
+        actionLabel: string,
+    ): Promise<NotificationResult> => {
+        if (!currentCompany) return { success: false, error: 'Empresa não selecionada' };
+        return sendEmail(
+            to,
+            subject,
+            message,
+            'custom',
+            { action_url: actionUrl, action_label: actionLabel },
+            currentCompany.id,
+        );
+    };
+
     const handleInvite = async (values: typeof form.values) => {
         if (!currentCompany) return;
 
@@ -302,16 +340,25 @@ export function Team() {
                 if (error) throw error;
                 if (newMember) await saveToolPermissions(newMember.id);
 
-                await sendEmail(
+                const names = toolNamesFrom(products, toolAccess);
+                const emailResult = await deliverEmail(
                     values.email,
-                    'Você foi adicionado a uma nova empresa',
-                    `Você foi adicionado à empresa ${currentCompany.name} como ${roleLabels[values.role]}.`,
-                    'welcome',
-                    { action_url: `${window.location.origin}/painel` },
-                    currentCompany.id,
+                    `Acesso liberado na equipe ${currentCompany.name}`,
+                    `<p>Você foi adicionado à empresa <strong>${escapeHtml(currentCompany.name)}</strong> como <strong>${escapeHtml(roleLabels[values.role])}</strong>.</p>${toolsHtml(names)}<p>Entre com o mesmo e-mail e a senha que você já usa no Sincla.</p>`,
+                    `${window.location.origin}/painel`,
+                    'Acessar o painel',
                 );
 
-                notifications.show({ title: 'Sucesso', message: 'Membro adicionado com sucesso', color: 'green' });
+                if (emailResult.success) {
+                    notifications.show({ title: 'Pessoa adicionada', message: `Acesso liberado e e-mail enviado para ${values.email}.`, color: 'green' });
+                } else {
+                    notifications.show({
+                        title: 'Na equipe, e-mail não saiu',
+                        message: `${values.email} já tem acesso, mas o e-mail falhou: ${emailResult.error || 'erro desconhecido'}.`,
+                        color: 'yellow',
+                        autoClose: false,
+                    });
+                }
             } else if (useProvisional && provisionalPassword) {
                 // New user — create with provisional password
                 const response = await supabase.functions.invoke('admin-create-user', {
@@ -327,11 +374,22 @@ export function Team() {
 
                 if (response.error) throw new Error(response.error.message);
 
+                const names = toolNamesFrom(products, toolAccess);
+                const emailResult = await deliverEmail(
+                    values.email,
+                    `Seu acesso à equipe ${currentCompany.name}`,
+                    `<p>Sua conta na empresa <strong>${escapeHtml(currentCompany.name)}</strong> foi criada como <strong>${escapeHtml(roleLabels[values.role])}</strong>.</p><p>E-mail: <strong>${escapeHtml(values.email)}</strong><br/>Senha provisória: <strong>${escapeHtml(provisionalPassword)}</strong></p>${toolsHtml(names)}<p>Use esses dados para entrar. Troque a senha no primeiro acesso.</p>`,
+                    `${window.location.origin}/login`,
+                    'Entrar no Sincla',
+                );
+
                 setCreatedPassword(provisionalPassword);
                 notifications.show({
-                    title: 'Usuário criado!',
-                    message: `Conta criada para ${values.email}. Anote a senha antes de fechar.`,
-                    color: 'green',
+                    title: emailResult.success ? 'Conta criada e e-mail enviado' : 'Conta criada, e-mail não saiu',
+                    message: emailResult.success
+                        ? `A senha provisória foi enviada para ${values.email}. Ela também aparece abaixo.`
+                        : `A conta de ${values.email} existe, mas o e-mail falhou: ${emailResult.error || 'erro desconhecido'}. Copie a senha abaixo.`,
+                    color: emailResult.success ? 'green' : 'yellow',
                     autoClose: false,
                 });
                 // Stay open to show the password
@@ -362,20 +420,29 @@ export function Team() {
                 if (inviteError) throw inviteError;
 
                 const registerUrl = `${window.location.origin}/cadastro?invite=${inviteData.id}&email=${encodeURIComponent(values.email)}`;
-                await sendEmail(
+                const names = toolNamesFrom(products, toolAccess);
+                const emailResult = await deliverEmail(
                     values.email,
-                    `Convite para participar da equipe: ${currentCompany.name}`,
-                    `Você foi convidado para participar da empresa ${currentCompany.name}. Clique abaixo para criar sua conta e aceitar o convite.`,
-                    'welcome',
-                    { action_url: registerUrl, action_label: 'Criar minha Conta' },
-                    currentCompany.id,
+                    `Convite para a equipe ${currentCompany.name}`,
+                    `<p>Você foi convidado para a empresa <strong>${escapeHtml(currentCompany.name)}</strong> como <strong>${escapeHtml(roleLabels[values.role])}</strong>.</p>${toolsHtml(names)}<p>O convite fica pendente até você criar a conta e aceitar.</p>`,
+                    registerUrl,
+                    'Criar minha conta',
                 );
 
-                notifications.show({
-                    title: 'Convite enviado!',
-                    message: `Um convite foi enviado para ${values.email}.`,
-                    color: 'blue',
-                });
+                if (emailResult.success) {
+                    notifications.show({
+                        title: 'Convite pendente',
+                        message: `${values.email} está na lista como pendente e o e-mail com as ferramentas foi enviado.`,
+                        color: 'blue',
+                    });
+                } else {
+                    notifications.show({
+                        title: 'Convite na lista, e-mail não saiu',
+                        message: `${values.email} ficou pendente, mas o envio falhou: ${emailResult.error || 'erro desconhecido'}. Use reenviar.`,
+                        color: 'yellow',
+                        autoClose: false,
+                    });
+                }
             }
 
             setModalOpen(false);
@@ -387,7 +454,7 @@ export function Team() {
     };
 
     const handleUpdateRole = async (values: typeof form.values) => {
-        if (!editingMember) return;
+        if (!editingMember || !currentCompany) return;
 
         try {
             const { error } = await supabase
@@ -398,16 +465,25 @@ export function Team() {
             if (error) throw error;
             await saveToolPermissions(editingMember.id);
 
-            await sendEmail(
+            const names = toolNamesFrom(products, toolAccess);
+            const emailResult = await deliverEmail(
                 editingMember.user.email,
-                'Atualização de Permissões',
-                `Suas permissões na empresa ${currentCompany?.name} foram atualizadas.`,
-                'system',
-                { action_url: `${window.location.origin}/painel` },
-                currentCompany?.id,
+                `Acesso atualizado em ${currentCompany.name}`,
+                `<p>Seu acesso na empresa <strong>${escapeHtml(currentCompany.name)}</strong> foi atualizado. Função: <strong>${escapeHtml(roleLabels[values.role] || values.role)}</strong>.</p>${toolsHtml(names)}`,
+                `${window.location.origin}/painel`,
+                'Acessar o painel',
             );
 
-            notifications.show({ title: 'Sucesso', message: 'Permissões atualizadas', color: 'green' });
+            if (emailResult.success) {
+                notifications.show({ title: 'Permissões atualizadas', message: `E-mail enviado para ${editingMember.user.email}.`, color: 'green' });
+            } else {
+                notifications.show({
+                    title: 'Acesso salvo, e-mail não saiu',
+                    message: emailResult.error || 'Não foi possível avisar por e-mail.',
+                    color: 'yellow',
+                    autoClose: false,
+                });
+            }
             setModalOpen(false);
             loadAll();
         } catch (error: any) {
@@ -426,15 +502,24 @@ export function Team() {
             const { error } = await supabase.from('company_members').delete().eq('id', member.id);
             if (error) throw error;
 
-            if (member.user?.email) {
-                await sendEmail(
+            if (member.user?.email && currentCompany) {
+                const emailResult = await deliverEmail(
                     member.user.email,
-                    'Acesso Revogado',
-                    `Seu acesso à empresa ${currentCompany?.name} foi revogado.`,
-                    'security',
-                    undefined,
-                    currentCompany?.id,
+                    `Acesso removido de ${currentCompany.name}`,
+                    `<p>Seu acesso à empresa <strong>${escapeHtml(currentCompany.name)}</strong> foi removido, inclusive às ferramentas desta equipe.</p>`,
+                    `${window.location.origin}/painel`,
+                    'Abrir o Sincla',
                 );
+                if (!emailResult.success) {
+                    notifications.show({
+                        title: 'Membro removido, e-mail não saiu',
+                        message: emailResult.error || 'Não foi possível avisar por e-mail.',
+                        color: 'yellow',
+                        autoClose: false,
+                    });
+                    loadAll();
+                    return;
+                }
             }
 
             notifications.show({ title: 'Sucesso', message: 'Membro removido', color: 'green' });
@@ -466,16 +551,25 @@ export function Team() {
             if (error) throw error;
 
             const registerUrl = `${window.location.origin}/cadastro?invite=${newInvite.id}&email=${encodeURIComponent(invite.email)}`;
-            await sendEmail(
+            const names = toolNamesFrom(products, invite.tool_permissions);
+            const emailResult = await deliverEmail(
                 invite.email,
-                `Lembrete: Convite para entrar na equipe ${currentCompany.name}`,
-                `Você tem um convite pendente para participar da empresa ${currentCompany.name}. Clique abaixo para criar sua conta.`,
-                'welcome',
-                { action_url: registerUrl, action_label: 'Criar minha Conta' },
-                currentCompany.id,
+                `Lembrete: convite para a equipe ${currentCompany.name}`,
+                `<p>Seu convite para a empresa <strong>${escapeHtml(currentCompany.name)}</strong> continua pendente. Função: <strong>${escapeHtml(roleLabels[invite.role] || invite.role)}</strong>.</p>${toolsHtml(names)}`,
+                registerUrl,
+                'Criar minha conta',
             );
 
-            notifications.show({ title: 'Convite reenviado!', message: `Email reenviado para ${invite.email}`, color: 'blue' });
+            if (!emailResult.success) {
+                notifications.show({
+                    title: 'Convite renovado, e-mail não saiu',
+                    message: emailResult.error || 'Não foi possível reenviar.',
+                    color: 'yellow',
+                    autoClose: false,
+                });
+            } else {
+                notifications.show({ title: 'Convite reenviado', message: `E-mail enviado para ${invite.email}`, color: 'blue' });
+            }
             loadAll();
         } catch (error: any) {
             notifications.show({ title: 'Erro', message: error.message || 'Não foi possível reenviar', color: 'red' });
@@ -650,6 +744,11 @@ export function Team() {
                                         </Table.Td>
                                         <Table.Td>
                                             <Text size="sm">{inv.email}</Text>
+                                            {toolNamesFrom(products, inv.tool_permissions).length > 0 && (
+                                                <Text size="xs" c="dimmed">
+                                                    {toolNamesFrom(products, inv.tool_permissions).join(', ')}
+                                                </Text>
+                                            )}
                                         </Table.Td>
                                         <Table.Td>
                                             <Group gap="xs">
