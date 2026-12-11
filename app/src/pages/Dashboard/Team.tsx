@@ -220,13 +220,18 @@ export function Team() {
         if (!currentCompany) return;
         const { data: subs } = await supabase
             .from('subscriptions')
-            .select('product_id, product:products!product_id (id, name, icon)')
+            .select('product_id, product:products!product_id (id, name, icon, is_active)')
             .eq('company_id', currentCompany.id)
             .in('status', ['active', 'trial']);
 
+        const seen = new Set<string>();
         const prods = (subs || [])
             .map((s: any) => (Array.isArray(s.product) ? s.product[0] : s.product))
-            .filter(Boolean);
+            .filter((product: Product & { is_active?: boolean } | null) => {
+                if (!product?.id || product.is_active === false || seen.has(product.id)) return false;
+                seen.add(product.id);
+                return true;
+            });
         setProducts(prods as Product[]);
     };
 

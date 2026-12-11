@@ -35,6 +35,8 @@ export function Profile() {
     const [deleteModalOpened, setDeleteModalOpened] = useState(false);
     const resetRef = useRef<() => void>(null);
     const [userProductAccess, setUserProductAccess] = useState<any[]>([]);
+    const [loginEmail, setLoginEmail] = useState(user?.email || '');
+    const [savingEmail, setSavingEmail] = useState(false);
 
     useEffect(() => {
         if (!user) return;
@@ -230,6 +232,41 @@ export function Profile() {
         }
     };
 
+    const handleChangeEmail = async () => {
+        const next = loginEmail.trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next)) {
+            notifications.show({ title: 'E-mail inválido', message: 'Informe um endereço válido.', color: 'red' });
+            return;
+        }
+        if (next === (user?.email || '').toLowerCase()) {
+            notifications.show({ title: 'Sem alteração', message: 'Este já é o e-mail de acesso.', color: 'blue' });
+            return;
+        }
+        setSavingEmail(true);
+        try {
+            const { data, error } = await supabase.functions.invoke('admin-set-password', {
+                body: { action: 'change_own_email', new_email: next },
+            });
+            if (error) throw error;
+            if (data?.error) throw new Error(data.error);
+            await supabase.auth.refreshSession();
+            notifications.show({
+                title: 'E-mail de acesso alterado',
+                message: `O login do Hub agora é ${next}. O cadastro de colaborador no RH não foi alterado.`,
+                color: 'green',
+                autoClose: 8000,
+            });
+        } catch (error: any) {
+            notifications.show({
+                title: 'Erro',
+                message: error.message || 'Não foi possível alterar o e-mail.',
+                color: 'red',
+            });
+        } finally {
+            setSavingEmail(false);
+        }
+    };
+
     const handleChangePassword = async () => {
         if (!isPasswordFormReady(novaSenha, confirmaSenha)) {
             notifications.show({
@@ -275,7 +312,7 @@ export function Profile() {
                 <PageHeader
                     title="Meu Perfil"
                     subtitle="Gerencie suas informações pessoais"
-                    helpContent="Aqui você pode atualizar seu nome, telefone, CPF/CNPJ, foto de perfil e alterar sua senha de acesso."
+                    helpContent="Aqui você pode atualizar seu nome, telefone, CPF/CNPJ, foto, o e-mail de login e a senha de acesso."
                 />
 
                 {/* Avatar + Email */}
@@ -360,6 +397,24 @@ export function Profile() {
                             </Group>
                         </Stack>
                     </form>
+                </Card>
+
+                <Card shadow="sm" padding="lg" radius="md" withBorder>
+                    <Title order={4} mb="md">E-mail de acesso</Title>
+                    <Stack gap="md">
+                        <TextInput
+                            label="E-mail de login"
+                            description="Altera só o acesso do Hub. Se este e-mail for igual ao do colaborador no RH, o RH pode tratar o administrador como colaborador."
+                            leftSection={<IconMail size={16} />}
+                            value={loginEmail}
+                            onChange={(e) => setLoginEmail(e.currentTarget.value)}
+                        />
+                        <Group justify="flex-end">
+                            <Button loading={savingEmail} onClick={handleChangeEmail}>
+                                Salvar e-mail
+                            </Button>
+                        </Group>
+                    </Stack>
                 </Card>
 
                 {/* Change Password */}

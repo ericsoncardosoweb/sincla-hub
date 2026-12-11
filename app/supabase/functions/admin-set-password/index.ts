@@ -19,11 +19,20 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const DEFAULT_REDIRECT = 'https://app.sincla.com.br/auth/callback?type=recovery';
 
 interface RequestBody {
-    action: 'set' | 'send_link';
+    action: 'set' | 'send_link' | 'change_email' | 'change_own_email';
     user_id?: string;
     email?: string;
+    new_email?: string;
     new_password?: string;
     redirect_to?: string;
+}
+
+function normalizeEmail(value: unknown): string {
+    return String(value ?? '').trim().toLowerCase();
+}
+
+function isValidEmail(value: string): boolean {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
 function json(body: unknown, status = 200) {
@@ -106,6 +115,24 @@ Deno.serve(async (req) => {
             return json({ error: 'Invalid token' }, 401);
         }
 
+        const body: RequestBody = await req.json();
+
+        if (body.action === 'change_own_email') {
+            const nextEmail = normalizeEmail(body.new_email);
+            if (!isValidEmail(nextEmail)) return json({ error: 'Informe um e-mail válido' }, 400);
+            if (normalizeEmail(caller.email) === nextEmail) {
+                return json({ success: true, email: nextEmail, unchanged: true });
+            }
+            const { error: updErr } = await adminClient.auth.admin.updateUserById(caller.id, {
+                email: nextEmail,
+                email_confirm: true,
+            });
+            if (updErr) return json({ error: 'Não foi possível alterar o e-mail: ' + updErr.message }, 400);
+            const { error: subErr } = await adminClient.from('subscribers').update({ email: nextEmail }).eq('id', caller.id);
+            if (subErr) return json({ error: 'O login foi alterado, mas o cadastro não: ' + subErr.message }, 500);
+            return json({ success: true, email: nextEmail });
+        }
+
         // Apenas admin de plataforma
         const { data: adminData } = await adminClient
             .from('admin_users')
@@ -118,7 +145,6 @@ Deno.serve(async (req) => {
             return json({ error: 'Acesso negado: requer privilégios de administrador.' }, 403);
         }
 
-        const body: RequestBody = await req.json();
         const action = body.action;
 
         // Resolve user_id / email
@@ -176,7 +202,21 @@ Deno.serve(async (req) => {
             return json({ success: true, email });
         }
 
-        return json({ error: "action inválida (use 'set' ou 'send_link')" }, 400);
+        if (action === 'change_email') {
+            if (!userId) return json({ error: 'user_id é obrigatório' }, 400);
+            const nextEmail = normalizeEmail(body.new_email);
+            if (!isValidEmail(nextEmail)) return json({ error: 'Informe um e-mail válido' }, 400);
+            const { error: updErr } = await adminClient.auth.admin.updateUserById(userId, {
+                email: nextEmail,
+                email_confirm: true,
+            });
+            if (updErr) return json({ error: 'Não foi possível alterar o e-mail: ' + updErr.message }, 400);
+            const { error: subErr } = await adminClient.from('subscribers').update({ email: nextEmail }).eq('id', userId);
+            if (subErr) return json({ error: 'O login foi alterado, mas o cadastro não: ' + subErr.message }, 500);
+            return json({ success: true, email: nextEmail, user_id: userId });
+        }
+
+        return json({ error: "action inválida (use 'set', 'send_link' ou 'change_email')" }, 400);
     } catch (error) {
         console.error('[admin-set-password]', error);
         return json({ error: (error as Error).message || 'Internal server error' }, 500);

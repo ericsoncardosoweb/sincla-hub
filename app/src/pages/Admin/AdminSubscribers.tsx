@@ -100,7 +100,7 @@ export function AdminSubscribers() {
 
     // Edit state
     const [editingId, setEditingId] = useState<string | null>(null);
-    const [editForm, setEditForm] = useState<{ name: string; phone: string; cpf_cnpj: string }>({ name: '', phone: '', cpf_cnpj: '' });
+    const [editForm, setEditForm] = useState<{ name: string; phone: string; cpf_cnpj: string; email: string }>({ name: '', phone: '', cpf_cnpj: '', email: '' });
 
     // Delete state
     const [deleteTarget, setDeleteTarget] = useState<SubscriberRow | null>(null);
@@ -682,6 +682,14 @@ export function AdminSubscribers() {
                                                                 e.stopPropagation();
                                                                 setEditLoading(true);
                                                                 try {
+                                                                    const nextEmail = editForm.email.trim().toLowerCase();
+                                                                    if (nextEmail && nextEmail !== (sub.email || '').toLowerCase()) {
+                                                                        const { data, error: emailError } = await supabase.functions.invoke('admin-set-password', {
+                                                                            body: { action: 'change_email', user_id: sub.id, new_email: nextEmail },
+                                                                        });
+                                                                        if (emailError) throw emailError;
+                                                                        if (data?.error) throw new Error(data.error);
+                                                                    }
                                                                     const { error } = await supabase
                                                                         .from('subscribers')
                                                                         .update({
@@ -723,6 +731,7 @@ export function AdminSubscribers() {
                                                                         name: sub.name || '',
                                                                         phone: sub.phone || '',
                                                                         cpf_cnpj: sub.cpf_cnpj || '',
+                                                                        email: sub.email || '',
                                                                     });
                                                                 }}
                                                             >
@@ -778,6 +787,12 @@ export function AdminSubscribers() {
                                                             <Box mb="md">
                                                                 <Text size="xs" fw={600} mb="xs" c="dimmed">Editar dados:</Text>
                                                                 <Group gap="sm">
+                                                                    <TextInput
+                                                                        size="xs" label="E-mail de acesso" style={{ flex: 1 }}
+                                                                        description="Login do Hub. Não altera o colaborador no RH."
+                                                                        value={editForm.email}
+                                                                        onChange={(e) => setEditForm(f => ({ ...f, email: e.currentTarget.value }))}
+                                                                    />
                                                                     <TextInput
                                                                         size="xs" label="Nome" style={{ flex: 1 }}
                                                                         value={editForm.name}
