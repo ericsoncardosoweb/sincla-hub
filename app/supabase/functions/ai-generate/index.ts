@@ -61,7 +61,7 @@ interface RequestBody {
     model?: string;
     /** 'image' gera capa/arte via Images API (consome créditos fixos). */
     modality?: 'text' | 'image';
-    /** Tamanho OpenAI: 1024x1024 | 1024x1792 | 1792x1024 */
+    /** Tamanho OpenAI: 1024x1024 | 1024x1536 | 1536x1024. Aceita também os tamanhos antigos 1024x1792 e 1792x1024. */
     image_size?: string;
     /** Estilo visual: futurista | realista | minimalista | clean | ilustracao */
     image_style?: string;
@@ -245,9 +245,17 @@ async function callOpenAIImage(opts: {
     prompt: string;
     size: string;
 }): Promise<{ b64: string; model: string }> {
-    const size = ['1024x1024', '1024x1792', '1792x1024'].includes(opts.size)
-        ? opts.size
-        : '1024x1024';
+    // gpt-image-1 aceita 1024x1024, 1024x1536 e 1536x1024.
+    // Os tamanhos antigos (retrato/paisagem DALL-E) são mapeados para o equivalente atual.
+    const sizeMap: Record<string, string> = {
+        '1024x1024': '1024x1024',
+        '1024x1536': '1024x1536',
+        '1536x1024': '1536x1024',
+        '1024x1792': '1024x1536',
+        '1792x1024': '1536x1024',
+        auto: 'auto',
+    };
+    const size = sizeMap[opts.size] ?? '1024x1024';
 
     const payload: Record<string, unknown> = {
         model: OPENAI_IMAGE_MODEL,
