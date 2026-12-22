@@ -34,7 +34,7 @@ const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY') ?? '';
 // Modelo padrão (ações complexas) e modelo leve (ações básicas)
 const OPENAI_DEFAULT_MODEL = Deno.env.get('OPENAI_DEFAULT_MODEL') ?? 'gpt-5.4-mini';
 const OPENAI_LIGHT_MODEL = Deno.env.get('OPENAI_LIGHT_MODEL') ?? 'gpt-5.4-nano';
-const OPENAI_IMAGE_MODEL = Deno.env.get('OPENAI_IMAGE_MODEL') ?? 'gpt-image-1';
+const OPENAI_IMAGE_MODEL = Deno.env.get('OPENAI_IMAGE_MODEL') ?? 'gpt-image-2.6-sunburst';
 /** Débito fixo em créditos de IA por imagem gerada (tokens-equivalentes). */
 const IMAGE_CREDIT_COST = Math.max(1, Number(Deno.env.get('OPENAI_IMAGE_CREDIT_COST') ?? '2000'));
 // Fallback: Groq (usado SOMENTE se a OpenAI falhar). Modelo configurável por env.
@@ -61,7 +61,7 @@ interface RequestBody {
     model?: string;
     /** 'image' gera capa/arte via Images API (consome créditos fixos). */
     modality?: 'text' | 'image';
-    /** Tamanho OpenAI: 1024x1024 | 1024x1792 | 1792x1024 */
+    /** Tamanho OpenAI: 1024x1024 | 1024x1536 | 1536x1024. Aceita também os tamanhos antigos 1024x1792 e 1792x1024. */
     image_size?: string;
     /** Estilo visual: futurista | realista | minimalista | clean | ilustracao */
     image_style?: string;
@@ -220,6 +220,13 @@ const STYLE_GUIDE: Record<string, string> = {
     ilustracao: 'illustration, vector-like shapes, stylized characters or scenes, artistic brush feel',
 };
 
+function usableBrandMarkUrl(value: string | undefined): string | null {
+    const url = (value ?? '').trim();
+    // Logos embutidos (data:) estouram o limite de 32000 caracteres do prompt de imagem.
+    if (!/^https?:\/\//i.test(url) || url.length > 500) return null;
+    return url;
+}
+
 function buildImagePrompt(body: RequestBody, userPrompt: string): string {
     const styleKey = (body.image_style || 'clean').toLowerCase();
     const style = STYLE_GUIDE[styleKey] || STYLE_GUIDE.clean;
@@ -227,27 +234,37 @@ function buildImagePrompt(body: RequestBody, userPrompt: string): string {
     const secondary = body.secondary_color || '#06b6d4';
     const brand = body.brand_name || 'brand';
     const segment = body.segment || 'education';
-    return [
+    const brandMarkUrl = usableBrandMarkUrl(body.brand_mark_url);
+    const prompt = [
         `Create a cover artwork for an online course about: ${userPrompt}.`,
         `Visual style: ${style}.`,
         `Brand palette must dominate: primary ${primary}, secondary ${secondary}.`,
         `Brand context: "${brand}" in the ${segment} segment.`,
-        body.brand_mark_url
-            ? `Subtly echo the brand mark/favicon mood (abstract shapes inspired by the logo at ${body.brand_mark_url}), without copying trademarked logos literally.`
+        brandMarkUrl
+            ? `Subtly echo the brand mark/favicon mood (abstract shapes inspired by the logo at ${brandMarkUrl}), without copying trademarked logos literally.`
             : 'Use abstract brand-mark motifs consistent with a professional education brand.',
         'CRITICAL: Absolutely NO text, letters, numbers, watermarks, logos with readable words, titles, or typography anywhere in the image.',
         'The image must be pure visual art — the course title is only thematic context, never rendered as text.',
         'High quality, centered composition, suitable as an e-learning cover.',
     ].join(' ');
+    return prompt.length > 32000 ? prompt.slice(0, 32000) : prompt;
 }
 
 async function callOpenAIImage(opts: {
     prompt: string;
     size: string;
 }): Promise<{ b64: string; model: string }> {
-    const size = ['1024x1024', '1024x1792', '1792x1024'].includes(opts.size)
-        ? opts.size
-        : '1024x1024';
+    // GPT Image aceita 1024x1024, 1024x1536 e 1536x1024.
+    // Os tamanhos antigos (retrato/paisagem DALL-E) são mapeados para o equivalente atual.
+    const sizeMap: Record<string, string> = {
+        '1024x1024': '1024x1024',
+        '1024x1536': '1024x1536',
+        '1536x1024': '1536x1024',
+        '1024x1792': '1024x1536',
+        '1792x1024': '1536x1024',
+        auto: 'auto',
+    };
+    const size = sizeMap[opts.size] ?? '1024x1024';
 
     const payload: Record<string, unknown> = {
         model: OPENAI_IMAGE_MODEL,
