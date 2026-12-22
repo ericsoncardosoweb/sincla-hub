@@ -34,7 +34,7 @@ const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY') ?? '';
 // Modelo padrão (ações complexas) e modelo leve (ações básicas)
 const OPENAI_DEFAULT_MODEL = Deno.env.get('OPENAI_DEFAULT_MODEL') ?? 'gpt-5.4-mini';
 const OPENAI_LIGHT_MODEL = Deno.env.get('OPENAI_LIGHT_MODEL') ?? 'gpt-5.4-nano';
-const OPENAI_IMAGE_MODEL = Deno.env.get('OPENAI_IMAGE_MODEL') ?? 'gpt-image-1';
+const OPENAI_IMAGE_MODEL = Deno.env.get('OPENAI_IMAGE_MODEL') ?? 'gpt-image-2.6-sunburst';
 /** Débito fixo em créditos de IA por imagem gerada (tokens-equivalentes). */
 const IMAGE_CREDIT_COST = Math.max(1, Number(Deno.env.get('OPENAI_IMAGE_CREDIT_COST') ?? '2000'));
 // Fallback: Groq (usado SOMENTE se a OpenAI falhar). Modelo configurável por env.
@@ -245,7 +245,7 @@ async function callOpenAIImage(opts: {
     prompt: string;
     size: string;
 }): Promise<{ b64: string; model: string }> {
-    // gpt-image-1 aceita 1024x1024, 1024x1536 e 1536x1024.
+    // GPT Image aceita 1024x1024, 1024x1536 e 1536x1024.
     // Os tamanhos antigos (retrato/paisagem DALL-E) são mapeados para o equivalente atual.
     const sizeMap: Record<string, string> = {
         '1024x1024': '1024x1024',
