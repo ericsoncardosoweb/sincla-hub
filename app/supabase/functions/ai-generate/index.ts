@@ -220,6 +220,13 @@ const STYLE_GUIDE: Record<string, string> = {
     ilustracao: 'illustration, vector-like shapes, stylized characters or scenes, artistic brush feel',
 };
 
+function usableBrandMarkUrl(value: string | undefined): string | null {
+    const url = (value ?? '').trim();
+    // Logos embutidos (data:) estouram o limite de 32000 caracteres do prompt de imagem.
+    if (!/^https?:\/\//i.test(url) || url.length > 500) return null;
+    return url;
+}
+
 function buildImagePrompt(body: RequestBody, userPrompt: string): string {
     const styleKey = (body.image_style || 'clean').toLowerCase();
     const style = STYLE_GUIDE[styleKey] || STYLE_GUIDE.clean;
@@ -227,18 +234,20 @@ function buildImagePrompt(body: RequestBody, userPrompt: string): string {
     const secondary = body.secondary_color || '#06b6d4';
     const brand = body.brand_name || 'brand';
     const segment = body.segment || 'education';
-    return [
+    const brandMarkUrl = usableBrandMarkUrl(body.brand_mark_url);
+    const prompt = [
         `Create a cover artwork for an online course about: ${userPrompt}.`,
         `Visual style: ${style}.`,
         `Brand palette must dominate: primary ${primary}, secondary ${secondary}.`,
         `Brand context: "${brand}" in the ${segment} segment.`,
-        body.brand_mark_url
-            ? `Subtly echo the brand mark/favicon mood (abstract shapes inspired by the logo at ${body.brand_mark_url}), without copying trademarked logos literally.`
+        brandMarkUrl
+            ? `Subtly echo the brand mark/favicon mood (abstract shapes inspired by the logo at ${brandMarkUrl}), without copying trademarked logos literally.`
             : 'Use abstract brand-mark motifs consistent with a professional education brand.',
         'CRITICAL: Absolutely NO text, letters, numbers, watermarks, logos with readable words, titles, or typography anywhere in the image.',
         'The image must be pure visual art — the course title is only thematic context, never rendered as text.',
         'High quality, centered composition, suitable as an e-learning cover.',
     ].join(' ');
+    return prompt.length > 32000 ? prompt.slice(0, 32000) : prompt;
 }
 
 async function callOpenAIImage(opts: {
